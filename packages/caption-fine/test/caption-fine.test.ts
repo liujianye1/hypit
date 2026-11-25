@@ -178,15 +178,47 @@ test("Fine Caption uniformly springs the whole Cue through exact scales", () => 
     return Number(match[1]);
   };
 
+  // The first shown Frame is already a quarter of the way from the start scale to the overshoot.
   assert.equal(declarationAt(0, "opacity"), 1);
-  assert.equal(scaleAt(0), 0.75);
-  assert.equal(scaleAt(2), 1.05);
-  assert.equal(scaleAt(3), 0.95);
+  assert.equal(scaleAt(0), 0.9);
+  assert.equal(scaleAt(1), 1.05);
+  assert.equal(scaleAt(2), 0.95);
   assert.equal(declarationAt(0, "filter"), "none");
   assert.equal(cueLoop?.parent, cueMotion?.id);
   assert.equal(cue?.parent, cueLoop?.id);
-  assert.equal(declarationAt(4, "transform"), "none");
-  assert.equal(declarationAt(4, "filter"), "none");
+  assert.equal(declarationAt(3, "transform"), "none");
+  assert.equal(declarationAt(3, "filter"), "none");
+});
+
+test("Fine Caption entrances show their first Frame and exits keep their last Frame", () => {
+  const { document, program, projection } = fixture();
+  const style = fineCaptionStyle("plain", { ...recipe, properties: { ...recipe.properties,
+    "lead-frames": 0, "tail-frames": 0, "cue-enter": "fade", "cue-enter-frames": 4, "cue-exit": "fade", "cue-exit-frames": 4,
+    "atom-enter": "fade", "atom-enter-frames": 4, karaoke: "current", "active-box": "current",
+    "active-box-background": "#FFCC00", "active-box-enter": "fade", "active-box-exit": "fade", "active-box-transition-frames": 4 } }, [font]);
+  const styled: CaptionProgram = { ...program, styles: [style] };
+  const track = renderCaption(scheduleFineCaption(projection, styled, document), styled, document,
+    sealTimeline({ id: "test-space", frameCount: 90, frameRate: { numerator: 30, denominator: 1 } }));
+  const present = track.presents[0]!;
+  assert.deepEqual(present.span, { startFrame: 10, endFrameExclusive: 30 });
+  const cueMotion = present.elements.find(element => element.id === "cue-motion")!;
+  const opacities = [0, 1, 2, 3, 16, 17, 18, 19].map(frame => numericStyleAt(cueMotion, frame, "opacity"));
+  assert.ok(opacities.every(value => value > 0), JSON.stringify(opacities));
+  assert.equal(numericStyleAt(cueMotion, 3, "opacity"), 1);
+  // Symmetric: the first entering Frame matches the last exiting Frame.
+  assert.equal(numericStyleAt(cueMotion, 0, "opacity"), numericStyleAt(cueMotion, 19, "opacity"));
+  assert.equal(numericStyleAt(cueMotion, 1, "opacity"), numericStyleAt(cueMotion, 18, "opacity"));
+
+  // Atoms and their active boxes enter on their own first spoken Frame, not one Frame later.
+  for (const [atom, start] of [["atom-1", 0], ["atom-2", 10]] as const) {
+    for (const id of [`${atom}-entry`, `${atom}-box`]) {
+      const element = present.elements.find(candidate => candidate.id === id);
+      assert.ok(element?.animation, `${id} is animated`);
+      if (start > 0) assert.equal(numericStyleAt(element, start - 1, "opacity"), 0, id);
+      assert.ok(numericStyleAt(element, start, "opacity") > 0, id);
+      assert.equal(numericStyleAt(element, start + 3, "opacity"), 1, id);
+    }
+  }
 });
 
 test("Fine Caption follows measured Role regions and hides null Frames", () => {

@@ -389,22 +389,37 @@ function transitionOffsets(start: number, frames: number, kind: FineCaptionOneSh
   return Array.from({ length: samples + 1 }, (_, index) => start + Math.round(frames * index / samples));
 }
 
+/**
+ * An entrance's first Frame is already part of the motion. Progress counts the
+ * Frame being shown, so `frames` entering Frames reach 1/frames … 1, mirroring
+ * an exit whose last Frame keeps 1/frames. Starting at 0 would show nothing on
+ * the first Frame and leave a blank gap between back-to-back Cues.
+ */
+function enterProgress(elapsedFrames: number, frames: number): number {
+  return frames === 0 ? 1 : clamp((elapsedFrames + 1) / frames, 0, 1);
+}
+
+/** Sample points for an entrance measured by `enterProgress`, including its first shown Frame. */
+function enterOffsets(start: number, frames: number, kind: FineCaptionOneShotMotion): number[] {
+  return frames === 0 ? transitionOffsets(start, frames, kind) : [start, ...transitionOffsets(start - 1, frames, kind)];
+}
+
 function cueAnimation(parameters: FineCaptionParameters, durationFrames: number): VisualAnimation | undefined {
   const enterFrames = parameters.motion.cueEnter === "none"
     ? 0 : Math.min(parameters.motion.cueEnterFrames, Math.floor(durationFrames / 2));
   const exitFrames = parameters.motion.cueExit === "none"
     ? 0 : Math.min(parameters.motion.cueExitFrames, Math.floor(durationFrames / 2));
   const offsets = [
-    ...transitionOffsets(0, enterFrames, parameters.motion.cueEnter),
+    ...enterOffsets(0, enterFrames, parameters.motion.cueEnter),
     ...transitionOffsets(durationFrames - exitFrames, exitFrames, parameters.motion.cueExit),
   ];
   const clipped = wipes(parameters.motion.cueEnter) || wipes(parameters.motion.cueExit);
   return animationFrom(durationFrames, offsets, (frame) => {
-    const enterProgress = enterFrames === 0 ? 1 : clamp(frame / enterFrames, 0, 1);
+    const entered = enterProgress(frame, enterFrames);
     const exitProgress = exitFrames === 0 ? 1 : clamp((durationFrames - frame) / exitFrames, 0, 1);
-    const enter = cueEntranceSnapshot(parameters, enterProgress);
+    const enter = cueEntranceSnapshot(parameters, entered);
     const exit = motionSnapshot(parameters.motion.cueExit, exitProgress, parameters.motion.slideDistancePx);
-    return snapshotStyle(enterProgress < 1 ? enter : exit, clipped);
+    return snapshotStyle(entered < 1 ? enter : exit, clipped);
   });
 }
 
@@ -421,7 +436,7 @@ function atomLifecycleAnimation(
   const exitFrames = parameters.motion.atomExit === "none" ? 0
     : Math.min(parameters.motion.atomExitFrames, Math.max(0, endFrame - startFrame - enterFrames));
   const offsets = [
-    ...transitionOffsets(startFrame, enterFrames, parameters.motion.atomEnter),
+    ...enterOffsets(startFrame, enterFrames, parameters.motion.atomEnter),
     ...transitionOffsets(endFrame - exitFrames, exitFrames, parameters.motion.atomExit),
     ...stepOffsets(endFrame),
   ];
@@ -431,9 +446,9 @@ function atomLifecycleAnimation(
     if (frame >= endFrame && parameters.motion.atomExit !== "none") {
       return snapshotStyle(motionSnapshot(parameters.motion.atomExit, 0, parameters.motion.slideDistancePx), clipped);
     }
-    const enterProgress = enterFrames === 0 ? 1 : clamp((frame - startFrame) / enterFrames, 0, 1);
+    const entered = enterProgress(frame - startFrame, enterFrames);
     const exitProgress = exitFrames === 0 ? 1 : clamp((endFrame - frame) / exitFrames, 0, 1);
-    if (enterProgress < 1) return snapshotStyle(motionSnapshot(parameters.motion.atomEnter, enterProgress, parameters.motion.slideDistancePx), clipped);
+    if (entered < 1) return snapshotStyle(motionSnapshot(parameters.motion.atomEnter, entered, parameters.motion.slideDistancePx), clipped);
     return snapshotStyle(motionSnapshot(parameters.motion.atomExit, exitProgress, parameters.motion.slideDistancePx), clipped);
   });
 }
@@ -573,17 +588,17 @@ function activeBoxAnimation(
   const exitFrames = box.exit === "none" ? 0 : Math.min(box.transitionFrames, Math.max(0, logicalEnd - startFrame));
   const offsets = [
     ...stepOffsets(startFrame, logicalEnd),
-    ...transitionOffsets(startFrame, enterFrames, box.enter),
+    ...enterOffsets(startFrame, enterFrames, box.enter),
     ...transitionOffsets(logicalEnd - exitFrames, exitFrames, box.exit),
   ];
   return animationFrom(durationFrames, offsets, (frame) => {
     if (frame < startFrame || frame > logicalEnd || (frame === logicalEnd && logicalEnd !== durationFrames)) {
       return [{ name: "opacity", value: 0 }, { name: "transform", value: "scale(0.82)" }];
     }
-    const enterProgress = enterFrames === 0 ? 1 : clamp((frame - startFrame) / enterFrames, 0, 1);
+    const entered = enterProgress(frame - startFrame, enterFrames);
     const exitProgress = exitFrames === 0 ? 1 : clamp((logicalEnd - frame) / exitFrames, 0, 1);
-    const kind = enterProgress < 1 ? box.enter : box.exit;
-    return snapshotStyle(motionSnapshot(kind, Math.min(enterProgress, exitProgress), parameters.motion.slideDistancePx),
+    const kind = entered < 1 ? box.enter : box.exit;
+    return snapshotStyle(motionSnapshot(kind, Math.min(entered, exitProgress), parameters.motion.slideDistancePx),
       wipes(box.enter) || wipes(box.exit));
   }) ?? { keyframes: [
     { atFrame: 0, style: [{ name: "opacity", value: 1 }] },

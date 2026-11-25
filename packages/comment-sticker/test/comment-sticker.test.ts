@@ -132,6 +132,31 @@ test("short Sticker windows compose overlapping enter and exit motion instead of
   assert.ok((opacity as number) > 0 && (opacity as number) < 1);
 });
 
+test("Sticker entrance shows its first Frame and exit keeps its last Frame", () => {
+  const faded = decodeCommentStickerStyle({
+    ...recipe,
+    properties: { enter: "fade", "enter-frames": 4, "enter-easing": "linear", exit: "fade-up", "exit-frames": 4,
+      "exit-easing": "linear", hold: "none" },
+  }, fonts, "faded");
+  const spec = item("faded");
+  const set = appendProjectedCommentSticker(
+    createCommentStickerSet(), header, space, frame, faded, spec, content(), projectProgramWindow({
+      itemId: spec.id, semantic, projection: { start: { ref: "timeline.start" }, end: { ref: "timeline.end" } },
+    }),
+  );
+  const present = renderCommentSticker(space, finalizeCommentSticker(set, header)).presents[0]!;
+  const keyframes = present.elements.find((element) => element.animation !== undefined)!.animation!.keyframes;
+  const duration = present.span.endFrameExclusive - present.span.startFrame;
+  const opacityAt = (atFrame: number) => keyframes.find((keyframe) => keyframe.atFrame === atFrame)!
+    .style.find((declaration) => declaration.name === "opacity")!.value as number;
+  assert.ok(opacityAt(0) > 0);
+  assert.equal(opacityAt(3), 1);
+  assert.ok(opacityAt(duration - 1) > 0);
+  // Linear fades mirror each other: entering Frame n matches exiting Frame duration-1-n.
+  assert.equal(opacityAt(0), opacityAt(duration - 1));
+  assert.equal(opacityAt(1), opacityAt(duration - 2));
+});
+
 function parsed(source: string) {
   return parseStructuredElement({ name: "fixture.svml", text: source }, 0).element;
 }

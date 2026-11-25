@@ -301,7 +301,9 @@ function motionAnimation(style: CommentStickerStyle, duration: number): VisualAn
   return {
     keyframes: Array.from({ length: duration + 1 }, (_, atFrame) => {
       const enter = style.motion.enter;
-      const enterRawProgress = enterDuration === 0 ? 1 : Math.max(0, Math.min(1, atFrame / enterDuration));
+      // Count the Frame being shown, so the first entering Frame is already partly visible and
+      // mirrors the last exiting Frame; back-to-back Stickers then leave no blank Frame.
+      const enterRawProgress = enterDuration === 0 ? 1 : Math.max(0, Math.min(1, (atFrame + 1) / enterDuration));
       const enterProgress = motionProgress(enterRawProgress, enter.easing);
       const enterOpacity = enter.easing === "out-back" && enter.kind !== "fade"
         ? Math.min(1, enterRawProgress * 1.35)
