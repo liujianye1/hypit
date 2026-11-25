@@ -413,7 +413,7 @@ export const textFineMarkupSurfaces = [
           { name: "padding", kind: "literal", required: false, summary: "Insets text from the Frame as one, two or four pixel values; defaults to zero." },
           { name: "align", kind: "literal", required: false, values: ["start", "center", "end", "justify"], summary: "Aligns text inline; defaults to center." },
           { name: "block-align", kind: "literal", required: false, values: ["start", "center", "end"], summary: "Aligns text on the block axis; defaults to center." },
-          { name: "wrap", kind: "literal", required: false, values: ["none", "word", "grapheme"], summary: "Chooses line-breaking policy; defaults to word." },
+          { name: "wrap", kind: "literal", required: false, values: ["none", "word", "grapheme"], summary: "Chooses line-breaking policy; defaults to word, which keeps each word on one line and breaks inside a word only when it is wider than the line (shrink first tries scaling it to fit)." },
           { name: "overflow", kind: "literal", required: false, values: ["visible", "clip", "ellipsis", "shrink"], summary: "Chooses Flow overflow; defaults to visible." },
           { name: "max-lines", kind: "literal", required: false, summary: "Caps lines for ellipsis or shrink overflow." },
           { name: "minimum-scale", kind: "literal", required: false, summary: "Sets the minimum scale required by shrink overflow." },

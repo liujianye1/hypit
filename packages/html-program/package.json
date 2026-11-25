@@ -17,6 +17,7 @@
     "@hypit/timeline": "workspace:^0.1.0"
   },
   "devDependencies": {
+    "@hypit/browser-capture": "workspace:*",
     "@hypit/caption": "workspace:*",
     "@hypit/depth-stack": "workspace:*",
     "@hypit/fontsource": "workspace:*",

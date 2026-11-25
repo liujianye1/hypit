@@ -550,8 +550,14 @@ function renderDocument(
         }
         const wordIndex = indices.word++;
         const wordContent = graphemes(segment.text, inline.language ?? typography.language).map((grapheme) => renderGrapheme(grapheme, paints)).join("");
-        return `<span data-hypit-text-unit-word="${wordIndex}"${styleAttribute([
+        // Every grapheme is an atomic inline box, and browsers may break between any two of
+        // them. Word wrap therefore forbids breaks inside the word; the separators between
+        // words stay outside this span and keep their break opportunities. Static layout
+        // releases a word that is wider than the whole line.
+        const wholeWord = element.flow.wrap === "word";
+        return `<span data-hypit-text-unit-word="${wordIndex}"${wholeWord ? " data-hypit-text-whole-word" : ""}${styleAttribute([
           "position:relative",
+          ...(wholeWord ? ["white-space:nowrap"] : []),
           ...boxCss(paints, "word", "isolated"),
           ...unitAnimationCss(element, "word", wordIndex, context),
         ], context.escape)}>${tailHtml(paints, "word", context, "isolated")}${wordContent}</span>`;
@@ -1047,6 +1053,31 @@ const svmlTextLayoutReady = document.fonts.ready.then(() => {
     }
     return values;
   };
+  // A whole word wider than its line cannot be placed by word wrap. Like
+  // overflow-wrap:break-word, it falls back to breaks between its graphemes.
+  // Bounded shrink first tries to fit whole words and releases them only when
+  // its authored minimum scale is not enough.
+  const releaseOverwideWords = (flow) => {
+    const vertical = flow.getAttribute('data-hypit-text-writing-mode') !== 'horizontal-tb';
+    const style = getComputedStyle(flow);
+    const columns = Math.max(1, Number(style.columnCount) || 1);
+    const gap = Number.parseFloat(style.columnGap) || 0;
+    const content = vertical
+      ? flow.clientHeight - Number.parseFloat(style.paddingTop) - Number.parseFloat(style.paddingBottom)
+      : flow.clientWidth - Number.parseFloat(style.paddingLeft) - Number.parseFloat(style.paddingRight);
+    const available = (content - gap * (columns - 1)) / columns;
+    let released = false;
+    for (const word of flow.querySelectorAll('[data-hypit-text-whole-word]')) {
+      if ((vertical ? word.offsetHeight : word.offsetWidth) <= available + 0.5) continue;
+      word.style.whiteSpace = 'inherit';
+      word.removeAttribute('data-hypit-text-whole-word');
+      released = true;
+    }
+    return released;
+  };
+  for (const flow of svmlSelectedTextElements('[data-hypit-text-flow]:not([data-hypit-text-overflow="shrink"])')) {
+    releaseOverwideWords(flow);
+  }
   for (const flow of svmlSelectedTextElements('[data-hypit-text-flow][data-hypit-text-overflow="ellipsis"]')) {
     if (flow.getAttribute('data-hypit-text-max-lines') || getComputedStyle(flow).whiteSpace === 'pre') continue;
     const parent = flow.parentElement;
@@ -1124,7 +1155,16 @@ const svmlTextLayoutReady = document.fonts.ready.then(() => {
       flow.setAttribute('data-hypit-text-shrink-scale', '1.00000000');
       continue;
     }
-    const minimumMeasurement = measure(minimum);
+    let minimumMeasurement = measure(minimum);
+    if (!minimumMeasurement.fits && releaseOverwideWords(flow)) {
+      const released = measure(1);
+      if (released.fits) {
+        apply(1);
+        flow.setAttribute('data-hypit-text-shrink-scale', '1.00000000');
+        continue;
+      }
+      minimumMeasurement = measure(minimum);
+    }
     if (!minimumMeasurement.fits) throw new Error('Text cannot fit at its authored minimum scale: '
       + minimumMeasurement.width.toFixed(2) + 'x' + minimumMeasurement.height.toFixed(2)
       + ' in ' + availableWidth + 'x' + availableHeight + ', lines=' + minimumMeasurement.lines

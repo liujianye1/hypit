@@ -1345,6 +1345,9 @@ importers:
       '@hypit/author':
         specifier: workspace:*
         version: link:../author
+      '@hypit/browser-capture':
+        specifier: workspace:*
+        version: link:../browser-capture
       '@hypit/caption':
         specifier: workspace:*
         version: link:../caption
