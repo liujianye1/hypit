@@ -36,8 +36,10 @@ function fineCaptionContentCues(timing: CaptionTiming, document: CaptionDocument
  * Resolve visible Cue envelopes before the renderer runs.
  *
  * Resolved unit timing stays untouched. `leadFrames` and `tailFrames` only
- * widen the visible envelope, and `cut` prevents adjacent Cues from competing
- * for the same handoff interval without shortening either Cue's spoken time.
+ * widen the visible envelope, and `cut` prevents adjacent Cues of one Role
+ * from competing for the same interval: the earlier Cue leaves when the next
+ * one starts. When aligned speech times overlap, that hides the earlier Cue's
+ * remaining spoken frames instead of drawing two Cues of one speaker at once.
  */
 export function scheduleFineCaption(
   timing: CaptionTiming,
@@ -82,8 +84,9 @@ export function scheduleFineCaption(
       const role = roleByCue.get(cue.cueId);
       const previousIndex = previousByRole.get(role);
       const previous = previousIndex === undefined ? undefined : envelopes[previousIndex];
-      if (previous !== undefined && style.timing.handoff === "cut" && previous.timedEndFrameExclusive <= cue.timedStartFrame) {
-        const previousEnd = Math.max(previous.timedEndFrameExclusive, Math.min(previous.visibleEndFrameExclusive, cue.timedStartFrame));
+      // Cues starting on the same Frame have no earlier owner to cut, so both remain.
+      if (previous !== undefined && style.timing.handoff === "cut" && previous.timedStartFrame < cue.timedStartFrame) {
+        const previousEnd = Math.min(previous.visibleEndFrameExclusive, cue.timedStartFrame);
         envelopes[previousIndex!] = { ...previous, visibleEndFrameExclusive: previousEnd };
         cue = { ...cue, visibleStartFrame: Math.min(cue.timedStartFrame, Math.max(cue.visibleStartFrame, previousEnd)) };
       }
@@ -107,8 +110,7 @@ export function scheduleFineCaption(
     assertIntegerFrame(cue.visibleEndFrameExclusive, `Fine Caption Cue ${cue.id} visible end`);
     if (cue.timedEndFrameExclusive <= cue.timedStartFrame
       || cue.visibleStartFrame > cue.timedStartFrame
-      || cue.visibleEndFrameExclusive < cue.timedEndFrameExclusive
-      || cue.visibleEndFrameExclusive <= cue.visibleStartFrame) {
+      || cue.visibleEndFrameExclusive <= cue.timedStartFrame) {
       throw new Error(`Fine Caption Cue ${cue.id} has an invalid visible envelope`);
     }
   }
@@ -141,8 +143,7 @@ export function assertFineCaptionSchedule(value: FineCaptionSchedule): void {
     ] as const) assertIntegerFrame(frame, `Fine Caption Cue ${cue.id} ${label}`);
     if (cue.timedEndFrameExclusive <= cue.timedStartFrame
       || cue.visibleStartFrame > cue.timedStartFrame
-      || cue.visibleEndFrameExclusive < cue.timedEndFrameExclusive
-      || cue.visibleEndFrameExclusive <= cue.visibleStartFrame) {
+      || cue.visibleEndFrameExclusive <= cue.timedStartFrame) {
       throw new Error(`Fine Caption Cue ${cue.id} has an invalid visible envelope`);
     }
   }

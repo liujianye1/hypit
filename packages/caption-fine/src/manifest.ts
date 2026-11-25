@@ -273,7 +273,7 @@ export const captionFineMarkupSurfaces: readonly (StructuredSurfaceDeclaration &
               { name: "tail-frames", required: false, fallback: "0",
                 summary: "Keeps the Cue visible this many Frames after its last timed unit without extending any unit timing." },
               { name: "handoff", required: false, values: ["cut", "overlap"], fallback: "cut",
-                summary: "Chooses whether adjacent Cue visibility envelopes meet without overlap or may coexist." },
+                summary: "Chooses whether adjacent Cue visibility envelopes of one Role meet without overlap, even when their spoken times overlap, or may coexist." },
             ] },
           { name: "font", kind: "reference", required: true,
             accepts: [mediaTypes.fontArtifact, mediaTypes.fontStack],

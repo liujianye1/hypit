@@ -12,6 +12,7 @@ import type { Recipe } from "@hypit/recipe";
 
 import { fixtureResource } from "../../../test/fixture-resource.js";
 import {
+  assertFineCaptionSchedule,
   fineCaptionParameters,
   fineCaptionStyle,
   renderFineCaption,
@@ -425,7 +426,7 @@ test("Typewriter keeps combining graphemes whole and preserves unequal-width Lat
   assert.equal(numericStyleAt(text[2]!, 14, "opacity"), 1);
 });
 
-test("Caption handoff follows placed time and retains simultaneous spoken envelopes", () => {
+test("Caption cut hands overlapping spoken time of one Role to the later Cue", () => {
   const { document, program, projection } = fixture();
   const first = projection.units.slice(0, 2);
   const overlapping = projection.units.slice(2).map(unit => ({ ...unit, startFrame: unit.startFrame - 16,
@@ -433,10 +434,36 @@ test("Caption handoff follows placed time and retains simultaneous spoken envelo
   // Reverse timing-table order: identities join content, while placed time decides temporal neighbors.
   const schedule = scheduleFineCaption({ ...projection, units: [...overlapping, ...first] }, program, document);
   assert.deepEqual(schedule.cues.map(cue => [cue.timedStartFrame, cue.timedEndFrameExclusive]), [[10, 30], [20, 40]]);
-  assert.deepEqual(schedule.cues.map(cue => [cue.visibleStartFrame, cue.visibleEndFrameExclusive]), [[6, 36], [16, 46]]);
+  // The earlier Cue leaves on the later Cue's first spoken Frame; neither Cue's units move.
+  assert.deepEqual(schedule.cues.map(cue => [cue.visibleStartFrame, cue.visibleEndFrameExclusive]), [[6, 20], [20, 46]]);
+  assert.deepEqual(schedule.cues.flatMap(cue => cue.units), [...first, ...overlapping]);
+  assertFineCaptionSchedule(schedule);
   const track = renderCaption(schedule, program, document,
     sealTimeline({ id: "test-space", frameCount: 90, frameRate: { numerator: 30, denominator: 1 } }));
-  assert.equal(track.presents.filter(present => present.span.startFrame <= 25 && present.span.endFrameExclusive > 25).length, 2);
+  for (const frame of [19, 20, 25, 29]) {
+    assert.equal(track.presents.filter(present => present.span.startFrame <= frame && present.span.endFrameExclusive > frame).length, 1);
+  }
+
+  // Overlap handoff keeps both complete envelopes.
+  const overlap = fixture();
+  const kept = scheduleFineCaption({ ...projection, units: [...overlapping, ...first] }, {
+    ...overlap.program,
+    styles: [fineCaptionStyle("plain", { ...recipe, properties: { ...recipe.properties, handoff: "overlap" } }, [font])],
+  }, overlap.document);
+  assert.deepEqual(kept.cues.map(cue => [cue.visibleStartFrame, cue.visibleEndFrameExclusive]), [[6, 36], [16, 46]]);
+
+  // Cues that start together have no earlier owner, so cut cannot choose one to hide.
+  const together = projection.units.slice(2).map((unit, index) => ({ ...unit, startFrame: 10 + index * 10,
+    endFrameExclusive: 20 + index * 10 }));
+  const simultaneous = scheduleFineCaption({ ...projection, units: [...first, ...together] }, program, document);
+  assert.deepEqual(simultaneous.cues.map(cue => [cue.visibleStartFrame, cue.visibleEndFrameExclusive]), [[6, 36], [6, 36]]);
+
+  // Cut is a handoff within one speaker; overlapping speech of different Roles keeps both Cues.
+  const speakers = fixture("<line><A>one two || <B>three four</line>");
+  const crosstalk = scheduleFineCaption({ ...speakers.projection, units: [...speakers.projection.units.slice(0, 2),
+    ...speakers.projection.units.slice(2).map(unit => ({ ...unit, startFrame: unit.startFrame - 16,
+      endFrameExclusive: unit.endFrameExclusive - 16 }))] }, speakers.program, speakers.document);
+  assert.deepEqual(crosstalk.cues.map(cue => [cue.visibleStartFrame, cue.visibleEndFrameExclusive]), [[6, 36], [16, 46]]);
 });
 
 

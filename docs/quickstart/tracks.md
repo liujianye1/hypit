@@ -95,8 +95,10 @@ deterministically to no decoration or motion. Unknown properties are rejected.
 The package groups those properties as **Where**, **How** and **When** in its Surface declaration,
 so Studio can present the same author contract without maintaining a Caption-specific property list.
 `lead-frames` and `tail-frames` form an explicit visible Schedule around the spoken Cue;
-`handoff: cut` prevents adjacent visible envelopes from competing, while `overlap` preserves both.
-Neither form changes the Word frames used by Karaoke.
+`handoff: cut` prevents adjacent visible envelopes of one Role from competing, while `overlap`
+preserves both. Under `cut`, when aligned speech times overlap, the earlier Cue leaves on the later
+Cue's first spoken Frame; Cues of different Roles may still coexist. Neither form changes the Word
+frames used by Karaoke.
 
 `karaoke` is `off`, `current` or `trail`; `karaoke-transition` is `step` or `wipe`. Timing is always
 whole-Alignment-Unit timing already proven by Caption. A normal one-word unit therefore highlights
