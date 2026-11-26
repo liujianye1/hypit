@@ -18,7 +18,10 @@ const font: FontArtifactRef = {
   style: "normal",
 };
 
-function flowHtml(text: string, width: number, flow: { wrap: "word" | "grapheme"; overflow: "visible" | "shrink"; minimumScale?: number }): string {
+type TextPaints = import("@hypit/composition").VisualTextPaintLayer[];
+
+function flowHtml(text: string, width: number, flow: { wrap: "word" | "grapheme"; overflow: "visible" | "shrink"; minimumScale?: number },
+  look: { paints?: TextPaints; sizePx?: number; trackingPx?: number; clearColor?: string } = {}): string {
   const timeline = sealTimeline({ id: "timeline", frameCount: 30, frameRate: { numerator: 30, denominator: 1 } });
   const track = sealVisualTrack({
     timelineId: timeline.id,
@@ -36,13 +39,13 @@ function flowHtml(text: string, width: number, flow: { wrap: "word" | "grapheme"
         style: [{ name: "position", value: "absolute" }, { name: "inset", value: 0 }],
         document: { paragraphs: [{ id: "paragraph", inlines: [{ kind: "text", id: "run", text }] }] },
         typography: {
-          fonts: [font], sizePx: 40, weight: 400, style: "normal", axes: [], features: [], synthesis: "none",
-          kerning: "auto", trackingPx: 0, wordSpacingPx: 0, lineHeight: 1.2, direction: "auto",
+          fonts: [font], sizePx: look.sizePx ?? 40, weight: 400, style: "normal", axes: [], features: [], synthesis: "none",
+          kerning: "auto", trackingPx: look.trackingPx ?? 0, wordSpacingPx: 0, lineHeight: 1.2, direction: "auto",
           writingMode: "horizontal-tb", baselineShiftPx: 0, tabSize: 4, indentationPx: 0, paragraphBeforePx: 0,
           paragraphAfterPx: 0, transform: "none", variantCaps: "normal", verticalAlign: "baseline", decorations: [],
           cjk: { textSpacing: "normal", punctuationTrim: "none" },
         },
-        paints: [{ kind: "fill", paint: { kind: "solid", color: "#000000" } }],
+        paints: look.paints ?? [{ kind: "fill", paint: { kind: "solid", color: "#000000" } }],
         flow: {
           form: { kind: "area" }, inlineSize: "fixed", blockSize: "fixed",
           paddingPx: { inlineStart: 0, inlineEnd: 0, blockStart: 0, blockEnd: 0 },
@@ -55,7 +58,7 @@ function flowHtml(text: string, width: number, flow: { wrap: "word" | "grapheme"
     }],
   });
   const compiled = compileHtmlProgram(sealComposition({
-    id: "text-layout", canvas: { width, height: 300, clearColor: "#ffffff" }, tracks: [track],
+    id: "text-layout", canvas: { width, height: 300, clearColor: look.clearColor ?? "#ffffff" }, tracks: [track],
   }), timeline);
   // The fixture face is not a real font; a system face gives deterministic glyph advances.
   return materializeHtmlProgram(compiled, () => "data:font/woff2;base64,AA==")
@@ -127,5 +130,43 @@ test("word wrap keeps each word's grapheme boxes on one line and shrinks a word 
         glyphRight: Math.max(...glyphs.map((rect) => rect.right)) };
     });
     assert.ok(bounds.glyphLeft >= bounds.left - 0.5 && bounds.glyphRight <= bounds.right + 0.5, JSON.stringify(bounds));
+  });
+});
+
+test("an outline drawn outside one grapheme never covers the fill of its neighbour", {
+  skip: !existsSync(executablePath) && "Selected capture browser is not prepared",
+}, async () => {
+  const fill: TextPaints[number] = { kind: "fill", paint: { kind: "solid", color: "#ffffff" } };
+  const outline: TextPaints[number] = { kind: "stroke", placement: "outside", widthPx: 10, paint: { kind: "solid", color: "#ff0000" } };
+  await withCapture({ launch: { executablePath, defaultViewport: { width: 600, height: 300 } } }, async ({ page }) => {
+    // Negative tracking pushes every outline across the stem before it, as close CJK strokes do.
+    for (const [text, trackingPx] of [["llll", -12], ["传一张", -16]] as const) {
+      const shot = async (paints: TextPaints) => {
+        await load(page, flowHtml(text, 600, { wrap: "word", overflow: "visible" },
+          { paints, sizePx: 110, trackingPx, clearColor: "#000000" }));
+        await wordLines(page);
+        const png = await page.screenshot({ encoding: "base64", type: "png" });
+        // Decode in the browser itself, so the test needs no image library of its own.
+        return page.evaluate(async (data) => {
+          const bitmap = await createImageBitmap(await (await fetch(`data:image/png;base64,${data}`)).blob());
+          const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+          const context = canvas.getContext("2d")!;
+          context.drawImage(bitmap, 0, 0);
+          return Array.from(context.getImageData(0, 0, bitmap.width, bitmap.height).data);
+        }, png);
+      };
+      const alone = await shot([fill]);
+      const outlined = await shot([outline, fill]);
+      let solid = 0;
+      const covered: number[] = [];
+      for (let offset = 0; offset < alone.length; offset += 4) {
+        if (alone[offset]! < 250 || alone[offset + 1]! < 250 || alone[offset + 2]! < 250) continue;
+        solid += 1;
+        // Every fully filled pixel of the plain text keeps its fill once outlines are added.
+        if (outlined[offset + 1]! < 250) covered.push(offset / 4);
+      }
+      assert.ok(solid > 500, `${text} must draw a measurable fill`);
+      assert.deepEqual(covered.slice(0, 5), [], `${text}: ${covered.length} fill pixels covered by an outline`);
+    }
   });
 });

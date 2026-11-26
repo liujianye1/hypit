@@ -300,15 +300,41 @@ function glyphLayerCss(
   ];
 }
 
+/**
+ * Whether glyph layers must be ordered across graphemes, not only within one.
+ *
+ * Text Flow gives every grapheme its own box carrying every glyph layer. Painted in document order,
+ * the next letter's outline, shadow or glow would cover the fill of the letter before it, merging
+ * close CJK strokes and heavy outlines. Ordering each layer by its authored index across the whole
+ * Flow paints every outline beneath every fill, as a single text run would. A plain fill needs no
+ * order and keeps its markup unchanged.
+ */
+function stacksGlyphLayers(paints: readonly VisualTextPaintLayer[] | undefined): boolean {
+  const layers = glyphPaintLayers(paints ?? []);
+  return layers.length > 1 && layers.some((paint) => paint.kind !== "fill");
+}
+
+function documentStacksGlyphLayers(element: VisualTextFlowElement): boolean {
+  return stacksGlyphLayers(element.paints) || element.document.paragraphs.some((paragraph) =>
+    stacksGlyphLayers(paragraph.style?.paints) || paragraph.inlines.some((inline) =>
+      inline.kind === "text" && stacksGlyphLayers(inline.style?.paints)));
+}
+
 function renderGlyphPaint(
   value: string,
   paints: readonly VisualTextPaintLayer[],
   context: TextRenderContext,
+  acrossGraphemes = false,
 ): string {
   const layers = glyphPaintLayers(paints);
   if (layers.length === 0) return context.escape(value);
   const singleSolidFill = layers.length === 1 && layers[0]?.kind === "fill" && layers[0].paint.kind === "solid";
-  return layers.map((paint, index) => `<span aria-hidden="${index === layers.length - 1 ? "false" : "true"}" data-hypit-text-paint-layer="${index}"${styleAttribute(glyphLayerCss(paint, singleSolidFill, context), context.escape)}>${context.escape(value)}</span>`).join("");
+  // The Flow isolates these indices, so they order its glyph layers without escaping into the Present.
+  const ordered = acrossGraphemes && stacksGlyphLayers(paints);
+  return layers.map((paint, index) => `<span aria-hidden="${index === layers.length - 1 ? "false" : "true"}" data-hypit-text-paint-layer="${index}"${styleAttribute([
+    ...glyphLayerCss(paint, singleSolidFill, context),
+    ...(ordered ? [`z-index:${index}`] : []),
+  ], context.escape)}>${context.escape(value)}</span>`).join("");
 }
 
 /**
@@ -533,7 +559,7 @@ function renderDocument(
       ...boxCss(paints, "grapheme", "isolated"),
       ...unitAnimationCss(element, "grapheme", graphemeIndex, context),
     ];
-    return `<span data-hypit-text-unit-grapheme="${graphemeIndex}"${styleAttribute(styles, context.escape)}>${tailHtml(paints, "grapheme", context, "isolated")}${renderGlyphPaint(value, paints, context)}</span>`;
+    return `<span data-hypit-text-unit-grapheme="${graphemeIndex}"${styleAttribute(styles, context.escape)}>${tailHtml(paints, "grapheme", context, "isolated")}${renderGlyphPaint(value, paints, context, true)}</span>`;
   };
   return document.paragraphs.map((paragraph, paragraphPosition) => {
     const paragraphIndex = indices.paragraph++;
@@ -805,6 +831,7 @@ export function renderTerminalTextElement(element: TerminalTextElement, context:
     ...typographyCss(element.typography, context.exactFontFamily),
     ...inheritedGlyphColor(element.paints),
     ...boxCss(element.paints, "content"),
+    ...(documentStacksGlyphLayers(element) ? ["isolation:isolate"] : []),
   ];
   const lineSequences = element.sequences.filter((sequence) => sequence.unit === "line");
   const layoutData = [
