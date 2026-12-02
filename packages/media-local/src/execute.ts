@@ -902,7 +902,7 @@ export async function executeRenderStillVideo(
   }
 }
 
-type TransformPlan = {
+export type TransformPlan = {
   readonly videoFilters: readonly string[];
   readonly audioFilters: readonly string[];
   readonly frameCount: number;
@@ -915,9 +915,15 @@ function decimal(value: number): string {
   return value.toPrecision(15);
 }
 
-function compileTransformPlan(media: SynchronizedMedia, operations: readonly MediaTransformOperation[]): TransformPlan {
+export function compileTransformPlan(media: SynchronizedMedia, operations: readonly MediaTransformOperation[]): TransformPlan {
   const rate = media.frameDomain.frameRate.numerator / media.frameDomain.frameRate.denominator;
   let durationSec = media.frameDomain.frameCount / rate;
+  // Frames a trim can still yield, on the input's frame grid (unknown after a retime). A trim keeps the frames
+  // whose time is in [start, end): one that starts between two frames and runs to the end of the media keeps one frame
+  // fewer than its rounded length (5.07 s to the end of 6 s at 30 fps is 27.9 s of frames rounded to 28, but only 27
+  // remain), and the output would fail the frame-domain check.
+  let frames: number | undefined = media.frameDomain.frameCount;
+  const frameAt = (sec: number) => Math.ceil(sec * rate - 1e-6);
   const videoFilters: string[] = ["setpts=PTS-STARTPTS"];
   const audioFilters: string[] = ["asetpts=N/SR/TB"];
   for (const [index, operation] of operations.entries()) {
@@ -934,13 +940,16 @@ function compileTransformPlan(media: SynchronizedMedia, operations: readonly Med
       videoFilters.push(`trim=start=${decimal(start)}:end=${decimal(boundedEnd)}`, "setpts=PTS-STARTPTS");
       audioFilters.push(`atrim=start=${decimal(start)}:end=${decimal(boundedEnd)}`, "asetpts=N/SR/TB");
       durationSec = boundedEnd - start;
+      if (frames !== undefined) frames = Math.min(frames, frameAt(boundedEnd)) - frameAt(start);
       continue;
     }
     videoFilters.push(`setpts=PTS/${decimal(operation.rate)}`);
     audioFilters.push(...atempo(operation.rate));
     durationSec /= operation.rate;
+    frames = undefined;
   }
-  const frameCount = Math.max(1, Math.round(durationSec * rate));
+  const rounded = Math.max(1, Math.round(durationSec * rate));
+  const frameCount = frames === undefined ? rounded : Math.max(1, Math.min(rounded, frames));
   assert(Number.isSafeInteger(frameCount), "Media transform output frame count exceeds safe arithmetic");
   const sampleFrames = roundPositive(
     BigInt(frameCount) * 48_000n * BigInt(media.frameDomain.frameRate.denominator),
