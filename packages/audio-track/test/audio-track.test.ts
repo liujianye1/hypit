@@ -393,3 +393,17 @@ test("the self-described Audio Surface parses into the same finite Producer grap
         audioTrackProducers.render.name,
   ].sort());
 });
+
+test("a sped-up source that runs out before its Window ends on a whole source sample, through to the audio plan", () => {
+  // 241,600 samples at rate 3/2 last 161,066.67 target samples: the piece used to end at source sample 483201/2 and
+  // the track and the plan refused it ("must end on an exact source-sample boundary").
+  const track = programTrack(media("voice", 241_600), spec({
+    projection: { start: { ref: "timeline.start" }, end: { ref: "absolute", at: { unit: "seconds", numerator: 10, denominator: 1 } } },
+    sourceTime: rateSpec({ rate: { numerator: 3, denominator: 2 } }),
+  }));
+  assert.deepEqual(track.clips[0]?.sourceTime.pieces[0]?.target, { startSample: 0, endSampleExclusive: 161_066 });
+  const plan = compileAudioProgramPlan(sealComposition({
+    id: "voice", canvas: { width: 1, height: 1, clearColor: "#000000" }, tracks: [track],
+  }), space);
+  assert.equal(plan.clips[0]?.playbackRate, 1.5);
+});
