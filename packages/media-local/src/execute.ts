@@ -917,39 +917,47 @@ function decimal(value: number): string {
 
 export function compileTransformPlan(media: SynchronizedMedia, operations: readonly MediaTransformOperation[]): TransformPlan {
   const rate = media.frameDomain.frameRate.numerator / media.frameDomain.frameRate.denominator;
-  let durationSec = media.frameDomain.frameCount / rate;
-  // Frames a trim can still yield, on the input's frame grid (unknown after a retime). A trim keeps the frames
-  // whose time is in [start, end): one that starts between two frames and runs to the end of the media keeps one frame
-  // fewer than its rounded length (5.07 s to the end of 6 s at 30 fps is 27.9 s of frames rounded to 28, but only 27
-  // remain), and the output would fail the frame-domain check.
-  let frames: number | undefined = media.frameDomain.frameCount;
-  const frameAt = (sec: number) => Math.ceil(sec * rate - 1e-6);
+  // The picture is modelled as frames, `count` of them `spacing` seconds apart, through every operation. A trim keeps
+  // the frames whose time is in [start, end) and cuts the sound at the first and after the last of them, so picture
+  // and sound start together; a retime changes the spacing. The output is then resampled to the frame domain, which
+  // keeps count × spacing × rate frames rounded half up (fps=…:eof_action=round). Counting from the duration instead
+  // planned a frame too many when a trim started between two frames (5.07 s to the end of a 6 s take at 30 fps: 28
+  // planned, 27 made) and the build stopped on "Transformed media video differs from its compiled frame domain".
+  let count = media.frameDomain.frameCount;
+  let spacing = 1 / rate;
   const videoFilters: string[] = ["setpts=PTS-STARTPTS"];
   const audioFilters: string[] = ["asetpts=N/SR/TB"];
   for (const [index, operation] of operations.entries()) {
+    const durationSec = count * spacing;
     if (operation.kind === "trim") {
       const start = operation.startSec ?? 0;
-      const end = operation.endSec ?? (operation.tailSec === undefined
+      const asked = operation.endSec ?? (operation.tailSec === undefined
         ? durationSec
         : durationSec - operation.tailSec);
+      // An end within half a frame past the media's end is its end: a duration probed to three decimals (5.067 s for
+      // 152 frames at 30 fps) is a hair longer than the media.
+      const end = asked > durationSec && asked - durationSec <= spacing / 2 ? durationSec : asked;
       assert(start >= 0 && start < durationSec,
         `Media transform trim ${index} starts outside its current ${durationSec}s timeline`);
       assert(end > start && end <= durationSec + 1e-9,
         `Media transform trim ${index} ends outside its current ${durationSec}s timeline`);
-      const boundedEnd = Math.min(end, durationSec);
-      videoFilters.push(`trim=start=${decimal(start)}:end=${decimal(boundedEnd)}`, "setpts=PTS-STARTPTS");
-      audioFilters.push(`atrim=start=${decimal(start)}:end=${decimal(boundedEnd)}`, "asetpts=N/SR/TB");
-      durationSec = boundedEnd - start;
-      if (frames !== undefined) frames = Math.min(frames, frameAt(boundedEnd)) - frameAt(start);
+      const first = Math.ceil(start / spacing - 1e-6);
+      const last = Math.min(count, Math.ceil(end / spacing - 1e-6));
+      assert(last - first >= 2,
+        `Media transform trim ${index} (${start}s to ${end}s) keeps ${Math.max(0, last - first)} frame(s); a moving clip needs at least two`);
+      // Bounds half a frame early select exactly frames first … last - 1 whatever the timestamps' rounding.
+      videoFilters.push(`trim=start=${decimal(Math.max(0, (first - 0.5) * spacing))}:end=${decimal((last - 0.5) * spacing)}`, "setpts=PTS-STARTPTS");
+      audioFilters.push(`atrim=start=${decimal(first * spacing)}:end=${decimal(last * spacing)}`, "asetpts=N/SR/TB");
+      count = last - first;
       continue;
     }
     videoFilters.push(`setpts=PTS/${decimal(operation.rate)}`);
     audioFilters.push(...atempo(operation.rate));
-    durationSec /= operation.rate;
-    frames = undefined;
+    spacing /= operation.rate;
   }
-  const rounded = Math.max(1, Math.round(durationSec * rate));
-  const frameCount = frames === undefined ? rounded : Math.max(1, Math.min(rounded, frames));
+  const durationSec = count * spacing;
+  const frameCount = Math.floor(durationSec * rate + 0.5 + 1e-9);
+  assert(frameCount >= 2, `Media transform keeps ${frameCount} frame(s); a moving clip needs at least two`);
   assert(Number.isSafeInteger(frameCount), "Media transform output frame count exceeds safe arithmetic");
   const sampleFrames = roundPositive(
     BigInt(frameCount) * 48_000n * BigInt(media.frameDomain.frameRate.denominator),

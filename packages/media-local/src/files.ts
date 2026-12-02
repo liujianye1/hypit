@@ -372,6 +372,20 @@ async function writeCut(
   }
 }
 
+/** The last video frame at or before `at`, written to `target`; its time. */
+async function lastFrame(source: string, at: number, target: string): Promise<number> {
+  const jump = Math.max(0, at - SEEK_RUN_UP);
+  const output = await runProcessOutput("ffmpeg", [
+    "-hide_banner", "-loglevel", "info", "-y", "-copyts", "-start_at_zero",
+    ...(jump > 0 ? ["-ss", String(jump)] : []), "-i", source,
+    "-vf", `trim=end=${at},showinfo`, "-update", "1", "-fps_mode", "passthrough", ...JPEG, target,
+  ]);
+  const base = /config in time_base:\s*(\d+)\/(\d+)/u.exec(output.stderr);
+  const all = [...output.stderr.matchAll(/\bn:\s*\d+\s+pts:\s*(-?\d+)/gu)];
+  assert(base !== null && all.length > 0, `no video frame exists near ${at} s`);
+  return Number(all.at(-1)![1]) * Number(base[1]) / Number(base[2]);
+}
+
 export async function cutFrame(source: string, at: number, target: string, labelTime = false): Promise<number> {
   if (!labelTime) {
     const jump = Math.max(0, at - SEEK_RUN_UP);
@@ -382,8 +396,10 @@ export async function cutFrame(source: string, at: number, target: string, label
     ]);
     const base = /config in time_base:\s*(\d+)\/(\d+)/u.exec(output.stderr);
     const pts = /\bn:\s*0\s+pts:\s*(-?\d+)/u.exec(output.stderr);
-    assert(base !== null && pts !== null, `no video frame exists at or after ${at} s`);
-    return Number(pts[1]) * Number(base[1]) / Number(base[2]);
+    if (base !== null && pts !== null) return Number(pts[1]) * Number(base[1]) / Number(base[2]);
+    // No picture at or after `at`: it falls after the last frame's start, as the end of a file whose duration (rounded,
+    // or its sound's) runs past its picture does. The last picture stands in, with its own time.
+    return await lastFrame(source, at, target);
   }
   const temporary = await mkdtemp(join(tmpdir(), "hypit-labeled-frame-"));
   const clean = join(temporary, "clean.jpg");
