@@ -140,10 +140,18 @@ function resolveRate(
   let target = authoredTarget;
   if (wrap === undefined) {
     const at = (sample: number) => sourceAt(sourceAnchor, targetAnchor, relation.rate, sample);
-    const startSample = firstTrue(target.startSample, target.endSampleExclusive,
-      (sample) => compare(at(sample), permittedSource.startSample) >= 0);
-    const endSampleExclusive = firstTrue(startSample, target.endSampleExclusive,
-      (sample) => compare(at(sample), permittedSource.endSampleExclusive) >= 0);
+    // Only every `step`-th target sample (counted from the anchor) maps onto a whole source sample at rate p/q (q in
+    // lowest terms); a piece must start and end on one. The piece is the longest such span inside the authored
+    // target whose source lies within the permitted source: rate 3/2 over a window longer than the sped-up source
+    // otherwise ended at source sample 483201/2 and the build stopped on "must end on an exact source-sample boundary".
+    const step = Number(BigInt(relation.rate.denominator) / gcd(BigInt(relation.rate.numerator), BigInt(relation.rate.denominator)));
+    const onGrid = (sample: number, up: boolean) => targetAnchor + (up ? Math.ceil : Math.floor)((sample - targetAnchor) / step) * step;
+    const startSample = onGrid(firstTrue(target.startSample, target.endSampleExclusive,
+      (sample) => compare(at(sample), permittedSource.startSample) >= 0), true);
+    // The last target sample whose source position is still within the permitted end.
+    const fits = firstTrue(target.startSample, target.endSampleExclusive + 1,
+      (sample) => compare(at(sample), permittedSource.endSampleExclusive) > 0) - 1;
+    const endSampleExclusive = onGrid(Math.min(target.endSampleExclusive, fits), false);
     assert(endSampleExclusive > startSample, `${label} does not sample any source audio.`);
     target = { startSample, endSampleExclusive };
   }
